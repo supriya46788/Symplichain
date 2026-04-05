@@ -1,1 +1,41 @@
+name: SymFlow Deployment Pipeline
 
+on:
+  push:
+    branches:
+      - main
+      - staging
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Determine Environment
+        id: env_check
+        run: |
+          if [[ ${{ github.ref }} == 'refs/heads/main' ]]; then
+            echo "target_env=PROD" >> $GITHUB_OUTPUT
+            echo "server_ip=${{ secrets.PROD_EC2_IP }}" >> $GITHUB_OUTPUT
+          else
+            echo "target_env=STAGING" >> $GITHUB_OUTPUT
+            echo "server_ip=${{ secrets.STAGING_EC2_IP }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Deploy to EC2 via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ steps.env_check.outputs.server_ip }}
+          username: ubuntu
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            cd /home/ubuntu/symflow-backend
+            git pull origin ${{ github.ref_name }}
+            source venv/bin/activate
+            pip install -r requirements.txt
+            python manage.py migrate
+            python manage.py collectstatic --noinput
+            sudo systemctl restart gunicorn
+            sudo systemctl restart celery
